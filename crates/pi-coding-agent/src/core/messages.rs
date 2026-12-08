@@ -234,6 +234,23 @@ pub fn convert_to_llm(messages: &[AgentMessage]) -> Vec<Message> {
     messages
         .iter()
         .filter_map(|m| match m {
+            // Older SDK sessions can omit individual usage and cost counters.
+            // Repair only the provider-facing copy, preserving the stored ledger.
+            AgentMessage::Custom(raw) if raw.role == "assistant" => {
+                let mut message = raw.to_value();
+                let usage = message.get_mut("usage")?.as_object_mut()?;
+                for key in ["input", "output", "cacheRead", "cacheWrite", "totalTokens"] {
+                    usage.entry(key).or_insert(Value::from(0));
+                }
+                let cost = usage
+                    .entry("cost")
+                    .or_insert_with(|| serde_json::json!({}))
+                    .as_object_mut()?;
+                for key in ["input", "output", "cacheRead", "cacheWrite", "total"] {
+                    cost.entry(key).or_insert(Value::from(0));
+                }
+                serde_json::from_value(message).ok()
+            }
             AgentMessage::Custom(_) => match CodingAgentMessage::from_agent_message(m)? {
                 CodingAgentMessage::BashExecution(msg) => {
                     if msg.exclude_from_context.unwrap_or(false) {
